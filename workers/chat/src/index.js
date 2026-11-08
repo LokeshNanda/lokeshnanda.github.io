@@ -13,6 +13,7 @@ import faq from '../../../data/profile/faq.md';
 import siteIndex from '../../../data/site-index.json';
 import { EMBED_MODEL, TITLE_INDEX, queryTextFrom, reindex, retrieve } from './rag.js';
 import { capture } from './sentry.js';
+import { handleSessions } from './sessions.js';
 
 const MODEL = 'openai/gpt-oss-120b';
 const DAILY_LIMIT = 20; // messages per IP per day
@@ -476,6 +477,7 @@ const routes = {
     const url = new URL(request.url);
     if (url.pathname === '/health') return handleHealth(request, env);
     if (url.pathname === '/gym') return handleGym(request, env);
+    if (url.pathname === '/sessions') return handleSessions(request, env);
     if (url.pathname === '/inbox') return handleInbox(request, env);
     if (url.pathname === '/feedback') return handleFeedback(request, env, ctx);
     if (url.pathname === '/reindex') return handleReindex(request, env);

@@ -10,6 +10,18 @@ string). Dates are deduped and kept indefinitely in the RATE KV
 namespace; GET /gym is public and returns the list of dates plus weekly
 counts, which /now renders as a year grid. Dev: GYM_SYNC_TOKEN in .dev.vars.
 
+/sessions — rep-log full-session sync for the private workout-planner
+site. Same token as /gym (rep-log sends it when its "Website sync"
+setting is on). POST `{ token, sessions: [record...], deleted: [id...] }`
+upserts whole session records (at most 25 per request, 32 KB each,
+validated against rep-log's record shape) under `wk:session:<id>` in
+the RATE KV namespace, and writes a tombstone for each deleted id. GET
+with `Authorization: Bearer GYM_SYNC_TOKEN` and an optional
+`?since=<ISO>` returns every record and tombstone synced after that
+instant (`{ serverTime, sessions, deleted }`). There is no public read:
+exercises, weights, times and notes only ever leave KV through the
+authed GET.
+
 /inbox — note-log sync. Every method requires `Authorization: Bearer
 CAPTURE_SYNC_TOKEN` (create with `npx wrangler secret put
 CAPTURE_SYNC_TOKEN`; the same value goes in the note-log PWA's sync

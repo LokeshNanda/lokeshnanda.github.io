@@ -28,6 +28,8 @@ api.lokeshnanda.com (Cloudflare Worker)                               │
   ├── /feedback  thumbs on answers → Opik feedback scores             │
   ├── /gym       rep-log PWA pushes gym days → /now renders           │
   │              gym dates live                                       │
+  ├── /sessions  rep-log PWA pushes full sessions → private           │
+  │              workout-planner site pulls them (token-authed)       │
   └── /inbox     note-log PWA syncs quick notes → weekly-note         │
                  pulls them into the drafts inbox                     │
                                                                       │
@@ -42,7 +44,7 @@ Sunday cron ──> weekly-note ───> /inbox notes ──> learnings note �
 | DNS / TLS | Cloudflare | Apex + `www`, HTTPS enforced |
 | Search | Pagefind | Indexed at build time, searched in the browser at `/search` |
 | Share images | satori + resvg | 1200x630 OG card generated per page at build time |
-| Chat API | Cloudflare Worker | `workers/chat/` — streams SSE, cites site content, `/reindex`, `/feedback`, `/gym` and `/inbox` routes |
+| Chat API | Cloudflare Worker | `workers/chat/` — streams SSE, cites site content, `/reindex`, `/feedback`, `/gym`, `/sessions` and `/inbox` routes |
 | Worker CI | GitHub Actions | `worker-deploy.yml` — tests, deploys and reindexes on content or Worker changes |
 | Weekly note CI | GitHub Actions | `weekly-note.yml`: Sundays, runs the `weekly-note` skill headless against the `/inbox` notes, pushes the learnings note and dispatches both deploys |
 | Performance CI | Lighthouse CI | `deploy.yml`: byte and request budgets on every push; a regression blocks the deploy |
@@ -95,7 +97,7 @@ Running cost: about USD 10/year for the domain plus a one-time USD 5 OpenRouter 
 
 **Reading shelf.** `data/books.json` renders at `/reading` (currently reading plus finished-by-year, one takeaway per book) and adds a "books read this year" stat to the homepage once non-zero. Updated via `/capture book`.
 
-**Gym consistency.** The [rep-log](https://github.com/LokeshNanda/rep-log) PWA pushes each saved workout's date to the Worker's token-authed `/gym` route (with an offline queue on the phone). The Worker dedupes by date and serves the list of dates, which `/now` renders as a live GitHub-style year grid with month and year totals and arrows to flip between years. `/capture gym` remains as a manual fallback via `data/habits.json`.
+**Gym consistency.** The [rep-log](https://github.com/LokeshNanda/rep-log) PWA pushes each saved workout's date to the Worker's token-authed `/gym` route (with an offline queue on the phone). The Worker dedupes by date and serves the list of dates, which `/now` renders as a live GitHub-style year grid with month and year totals and arrows to flip between years. `/capture gym` remains as a manual fallback via `data/habits.json`. The same app also pushes the full session (exercises, weights, times, notes) to the Worker's `/sessions` route, which has no public read: only a caller holding the sync token can pull from it, and the only such caller is the private workout-planner site behind Cloudflare Access.
 
 ## Reader experience
 
@@ -185,7 +187,7 @@ Repository secrets for CI: `CLOUDFLARE_API_TOKEN` (Edit Cloudflare Workers, plus
 - **Static first.** Client-side JavaScript is limited to small islands (chat widget, search, live gym grid, theme toggle); everything else ships as HTML and CSS. Enforced rather than trusted: CI fails the build if a page grows a third script.
 - **Fail safe on cost.** The LLM sits behind a prepaid account with a hard credit limit, Turnstile, and KV rate limiting — a traffic spike degrades the chatbot, never the bill.
 - **Everything observable.** Deploys are Actions runs, chat conversations are Opik traces scored by visitor thumbs, and the catalog is a diffable JSON file committed by a bot.
-- **Sync the minimum.** The gym endpoint only ever receives and serves dates — exercises, weights and times never leave the phone.
+- **Sync the minimum, publicly.** The public gym endpoint only ever receives and serves dates. Full sessions go to a separate token-authed route that nothing public can read.
 - **One action, many consumers.** A workout logged once on the phone feeds the AI coach summary, the next session's prefills, and the website — habits survive because nothing downstream is manual.
 
 ## License
