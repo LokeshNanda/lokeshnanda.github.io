@@ -56,3 +56,15 @@ are filled in. DSNs are write-only credentials, safe to commit.
 - [ ] Verify the Worker side: `cd workers/chat && npx wrangler dev --remote` with SENTRY_DSN set in .dev.vars, then `curl.exe -s -X POST http://localhost:8787/chat -H "Content-Type: application/json" -d "not json"` proves the route path, and a deliberate throw (or a POST /feedback while Opik creds are wrong) exercises capture; check the `chat-worker` project.
 - [ ] Optional: turn off Sentry email spam under Settings > Notifications, keep only "new issue" alerts.
 - [ ] Publish the drafted blog post once both events have been seen (remove `draft: true`, bump the date).
+
+## Fitness page (/fitness)
+
+The page is built from `data/fitness.json`, which `.github/workflows/fitness-sync.yml`
+regenerates nightly from the rep-log D1 database, and from `data/fitness-reviews.json`,
+which the same workflow appends a weekly review to. The first snapshot and review were
+generated locally on 2026-12-15.
+
+- [ ] Cloudflare dashboard > My Profile > API Tokens > Create Token > Custom token. Permission: Account > D1 > Read (use Edit if the query endpoint rejects Read). Scope it to the account that holds the `rep-log` database.
+- [ ] Add it to this repo as the Actions secret `CLOUDFLARE_D1_TOKEN`. `CLOUDFLARE_ACCOUNT_ID` and `CLAUDE_CODE_OAUTH_TOKEN` already exist and are reused.
+- [ ] Run the "Sync fitness data" workflow once by hand and check the summary: it should report either a commit or "Nothing new logged".
+- [ ] Local refresh, if ever needed: export rows with `npx wrangler d1 execute rep-log --remote --json --command "SELECT kind,id,data FROM records WHERE deleted=0"` into a file outside the repo, then `node scripts/fitness-sync.mjs --from <file>`. The raw export contains session times and absolute weight, so never commit it.

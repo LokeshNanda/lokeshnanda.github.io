@@ -1,0 +1,23 @@
+{
+  "reviews": [
+    {
+      "week": {
+        "start": "2026-12-07",
+        "end": "2026-12-13"
+      },
+      "written": "2026-12-15",
+      "headline": "Double the usual volume, protein still short",
+      "paragraphs": [
+        "You trained on 5 days against a prior four-week average of 2.5, and total volume came to 38139 kg against a usual 20016. Seated Cable Row (75.2 kg estimated max), Face Pull, Flat Dumbbell Press and Inner Thigh Adductor all set personal bests, and Deadlift climbed back to 66 from 50.7. The pull day was mixed though: Barbell Row slipped to 42 from 46.7, well under its best of 56.",
+        "Food was logged on all 7 days, so this week's averages are firmer than usual. Calories averaged 2164 against a goal of 2200, but protein averaged 99 g against 120, and that was 5 g lower than the prior four weeks. Alongside the heaviest training load in a while, weight fell 0.6 kg across 3 weigh-ins, quicker than the thirty-day trend of 0.36 kg per week."
+      ],
+      "watch": "Watch whether Barbell Row recovers from 42 next week, given that protein averaged 99 g against a 120 g goal while volume ran far above normal and weight was falling.",
+      "basis": {
+        "sessions": 5,
+        "lifts": 22,
+        "foodDays": 7,
+        "weighIns": 3
+      }
+    }
+  ]
+}

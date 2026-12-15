@@ -1,0 +1,589 @@
+---
+/**
+ * /fitness: training, food and weight history, drawn from data/fitness.json.
+ *
+ * Everything here is rendered at build time from that snapshot, which a daily
+ * workflow regenerates from the rep-log database (scripts/fitness-sync.mjs).
+ * The charts are SVG strings assembled below, so the page ships no chart
+ * library and its only script is the dozen-line tooltip at the bottom.
+ */
+import Base from '../layouts/Base.astro';
+import snap from '../../data/fitness.json';
+import reviewStore from '../../data/fitness-reviews.json';
+import { buildYear } from '../lib/gym-year.js';
+import { addDays } from '../lib/fitness-stats.js';
+
+type Pt = [string, number];
+const s = snap as any;
+const reviews = [...(reviewStore.reviews as any[])].reverse();
+const latest = reviews[0];
+const earlier = reviews.slice(1);
+
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const SPLITS = ['push', 'pull', 'legs'] as const;
+const day = (d: string) => `${Number(d.slice(8))} ${MON[Number(d.slice(5, 7)) - 1]}`;
+const full = (d: string) => `${day(d)} ${d.slice(0, 4)}`;
+const n = (v: number) => v.toLocaleString('en-IN');
+const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const signed = (v: number, dp = 1) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(dp);
+
+// ---- Headline tiles -------------------------------------------------------
+const year = Number(s.asOf.slice(0, 4));
+const yearGrid = buildYear(s.gymDates, year);
+const fullWeeks = s.weeks.slice(-9, -1);
+const perWeek = (fullWeeks.reduce((a: number, w: any) => a + w.days, 0) / fullWeeks.length).toFixed(1);
+const totalSets = s.sessions.reduce((a: number, x: any) => a + x.sets, 0);
+const tiles = [
+  { value: String(yearGrid.total), label: `workout days in ${year}` },
+  { value: perWeek, label: 'days a week, last 8 full weeks' },
+  { value: n(totalSets), label: `sets logged across ${s.sessions.length} sessions` },
+  { value: String(s.lifts.length), label: 'exercises tracked for progress' },
+];
+
+// ---- Weekly split chart ---------------------------------------------------
+/** A column segment: square at the bottom, rounded on top when it caps the stack. */
+function seg(x: number, y: number, w: number, h: number, round: boolean) {
+  const r = round ? Math.min(3, h) : 0;
+  return `M${x} ${y + h}V${y + r}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}V${y + h}z`;
+}
+
+function weeklyChart() {
+  const W = 720, H = 220, L = 26, R = 6, T = 10, B = 26;
+  const weeks = s.weeks as any[];
+  const top = Math.max(5, ...weeks.map((w) => w.days));
+  const band = (W - L - R) / weeks.length;
+  const bw = Math.min(14, band - 6);
+  const unit = (H - T - B) / top;
+  let out = '';
+  for (let t = 0; t <= top; t++) {
+    const y = H - B - t * unit;
+    out += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/>`;
+    if (t % 2 === 0 || t === top) out += `<text class="tick" x="${L - 7}" y="${y + 3.5}" text-anchor="end">${t}</text>`;
+  }
+  weeks.forEach((w, i) => {
+    const x = L + i * band + (band - bw) / 2;
+    const parts = [...SPLITS, 'other'].filter((k) => w[k] > 0);
+    let level = 0;
+    let marks = '';
+    parts.forEach((k, j) => {
+      const h = w[k] * unit;
+      const y = H - B - level * unit - h;
+      // 2px of surface between stacked segments does the separating.
+      marks += `<path class="s-${k}" d="${seg(x, y, bw, h - (j === parts.length - 1 ? 0 : 2) , j === parts.length - 1)}" transform="translate(0 ${j === parts.length - 1 ? 0 : 2})"/>`;
+      level += w[k];
+    });
+    const mix = parts.map((k) => `${w[k]} ${k === 'other' ? 'without a split' : k}`).join(', ');
+    const tip = `Week of ${day(w.start)}: ${w.days} day${w.days === 1 ? '' : 's'}${mix ? ` (${mix})` : ''}`;
+    out += `<g data-tip="${esc(tip)}"><rect class="hit" x="${L + i * band}" y="${T}" width="${band}" height="${H - T - B}"/>${marks}</g>`;
+    const m = Number(w.start.slice(5, 7));
+    if (Number(w.start.slice(8)) <= 7) out += `<text class="tick" x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${MON[m - 1]}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Workout days per week for the last ${weeks.length} weeks, split by push, pull and legs days">${out}</svg>`;
+}
+
+// ---- Lift progress small multiples ---------------------------------------
+// Two most-trained lifts per split, so every split is represented.
+const featured = SPLITS.flatMap((sp) => (s.lifts as any[]).filter((l) => l.split === sp && l.unit === 'kg').slice(0, 2));
+
+function spark(l: any) {
+  const W = 220, H = 64, P = 7;
+  const pts = l.points as Pt[];
+  const ys = pts.map((p) => p[1]);
+  const lo = Math.min(...ys), hi = Math.max(...ys);
+  const span = hi - lo || 1;
+  const xy = pts.map((p, i) => [P + (i / (pts.length - 1)) * (W - 2 * P), H - P - ((p[1] - lo) / span) * (H - 2 * P)]);
+  const path = xy.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('');
+  const hits = xy
+    .map((p, i) => `<circle class="hit" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="7" data-tip="${esc(`${day(pts[i][0])}: ${pts[i][1]} kg est. max`)}"/>`)
+    .join('');
+  const end = xy[xy.length - 1];
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(l.name)}: estimated one-rep max over ${pts.length} sessions, from ${l.start} to ${l.now} kg"><path class="line l-${l.split}" d="${path}"/><circle class="dot s-${l.split}" cx="${end[0].toFixed(1)}" cy="${end[1].toFixed(1)}" r="4"/>${hits}</svg>`;
+}
+
+// ---- Daily nutrition columns ---------------------------------------------
+const WINDOW = 30;
+const winStart = addDays(s.asOf, -(WINDOW - 1));
+const winDays = Array.from({ length: WINDOW }, (_, i) => addDays(winStart, i));
+const foodOn = new Map<string, any>((s.foodDays as any[]).map((f) => [f.date, f]));
+const logged = winDays.filter((d) => foodOn.has(d)).length;
+
+/** Axis top that splits into four clean steps and clears the tallest value. */
+function niceTop(v: number) {
+  const step = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000].find((st) => st * 4 >= v * 1.05) ?? 5000;
+  return step * 4;
+}
+
+function dailyChart(key: 'kcal' | 'protein', goal: number, unit: string, label: string) {
+  const W = 430, H = 210, L = 38, R = 8, T = 16, B = 26;
+  const vals = winDays.map((d) => foodOn.get(d)?.[key] ?? null);
+  const top = niceTop(Math.max(goal, ...vals.map((v) => v ?? 0)));
+  const y = (v: number) => H - B - (v / top) * (H - T - B);
+  const band = (W - L - R) / WINDOW;
+  const bw = Math.min(9, band - 3);
+  let out = '';
+  const ticks = 4;
+  for (let t = 0; t <= ticks; t++) {
+    const v = (top / ticks) * t;
+    out += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="${L - 7}" y="${y(v) + 3.5}" text-anchor="end">${n(Math.round(v))}</text>`;
+  }
+  winDays.forEach((d, i) => {
+    const x = L + i * band + (band - bw) / 2;
+    const v = vals[i];
+    const f = foodOn.get(d);
+    const tip = v == null ? `${day(d)}: not logged` : `${day(d)}: ${n(Math.round(v))} ${unit}${f.gym ? ', training day' : ', rest day'}`;
+    const mark = v == null ? '' : `<path class="s-one" d="${seg(x, y(v), bw, y(0) - y(v), true)}"/>`;
+    out += `<g data-tip="${esc(tip)}"><rect class="hit" x="${L + i * band}" y="${T}" width="${band}" height="${H - T - B}"/>${mark}</g>`;
+    if (i % 7 === 0) out += `<text class="tick" x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${day(d)}</text>`;
+  });
+  out += `<line class="ref" x1="${L}" x2="${W - R}" y1="${y(goal)}" y2="${y(goal)}"/><text class="ref-label" x="${W - R}" y="${y(goal) - 5}" text-anchor="end">Goal ${n(goal)} ${unit}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label} per logged day over the last ${WINDOW} days against a goal of ${goal} ${unit}">${out}</svg>`;
+}
+
+// ---- Weight change line ---------------------------------------------------
+function weightChart() {
+  const W = 430, H = 210, L = 38, R = 50, T = 16, B = 26;
+  const pts = s.weight.points as Pt[];
+  const t0 = Date.parse(pts[0][0]);
+  const t1 = Date.parse(pts[pts.length - 1][0]);
+  const vs = pts.map((p) => p[1]);
+  const lo = Math.floor(Math.min(0, ...vs) * 2 - 0.5) / 2;
+  const hi = Math.ceil(Math.max(0, ...vs) * 2 + 0.5) / 2;
+  const x = (d: string) => L + ((Date.parse(d) - t0) / (t1 - t0 || 1)) * (W - L - R);
+  const y = (v: number) => T + ((hi - v) / (hi - lo)) * (H - T - B);
+  let out = '';
+  for (let v = lo; v <= hi + 1e-9; v += 0.5) {
+    out += `<line class="${v === 0 ? 'base' : 'grid'}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="${L - 7}" y="${y(v) + 3.5}" text-anchor="end">${v === 0 ? '0' : signed(v)}</text>`;
+  }
+  out += `<path class="line l-one" d="${pts.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join('')}"/>`;
+  for (const p of pts) {
+    out += `<circle class="dot s-one" cx="${x(p[0]).toFixed(1)}" cy="${y(p[1]).toFixed(1)}" r="4"/><circle class="hit" cx="${x(p[0]).toFixed(1)}" cy="${y(p[1]).toFixed(1)}" r="10" data-tip="${esc(`${day(p[0])}: ${signed(p[1])} kg from the first weigh-in`)}"/>`;
+  }
+  const last = pts[pts.length - 1];
+  out += `<text class="end-label" x="${x(last[0]) + 9}" y="${y(last[1]) + 4}">${signed(last[1])} kg</text>`;
+  out += `<text class="tick" x="${L}" y="${H - 8}">${day(pts[0][0])}</text><text class="tick" x="${W - R}" y="${H - 8}" text-anchor="end">${day(last[0])}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Body weight change in kilograms from the first weigh-in, across ${pts.length} weigh-ins">${out}</svg>`;
+}
+
+// ---- Protein value --------------------------------------------------------
+const protein = (s.proteinValue as any[]).slice(0, 10);
+const priciest = Math.max(...protein.map((p) => p.costPer10g), 1);
+
+const gymSet = new Set<string>(s.gymDates);
+const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7;
+---
+
+<Base
+  title="Fitness: Lokesh Nanda"
+  description="A running record of Lokesh Nanda's training, food and weight, refreshed daily from his own workout logger, with a weekly review written from the computed numbers."
+>
+  <section class="wrap fit">
+    <p class="eyebrow">Fitness</p>
+    <h1 class="display">Training, food and weight</h1>
+    <p class="lede">
+      A running record from the logger I use at the gym and in the kitchen. The numbers refresh
+      every night, and each Monday a review of the week is added.
+    </p>
+    <p class="fit-meta">
+      Last logged {full(s.lastLogged)} · data through {full(s.asOf)}
+      {stale && <span> · logging has been quiet for more than a week</span>}
+    </p>
+
+    <dl class="fit-tiles">
+      {tiles.map((t) => (
+        <div class="fit-tile">
+          <dt>{t.label}</dt>
+          <dd>{t.value}</dd>
+        </div>
+      ))}
+    </dl>
+
+    {latest && (
+      <article class="fit-card fit-review">
+        <p class="fit-kicker">Week of {day(latest.week.start)} to {full(latest.week.end)}</p>
+        <h2>{latest.headline}</h2>
+        {latest.paragraphs.map((p: string) => <p>{p}</p>)}
+        <p class="fit-watch"><strong>Next week:</strong> {latest.watch}</p>
+        <p class="fit-prov">
+          Written by an AI model on {full(latest.written)} from numbers computed in code:
+          {latest.basis.sessions} sessions, {latest.basis.lifts} lifts, {latest.basis.foodDays} food
+          days and {latest.basis.weighIns} weigh-ins. A script rejects any draft containing a figure
+          that is not in those numbers.
+        </p>
+      </article>
+    )}
+
+    {earlier.length > 0 && (
+      <details class="fit-more">
+        <summary>Earlier weekly reviews ({earlier.length})</summary>
+        {earlier.map((r) => (
+          <article class="fit-past">
+            <p class="fit-kicker">Week of {day(r.week.start)} to {full(r.week.end)}</p>
+            <h3>{r.headline}</h3>
+            {r.paragraphs.map((p: string) => <p>{p}</p>)}
+          </article>
+        ))}
+      </details>
+    )}
+
+    {s.highlights.length > 0 && (
+      <>
+        <h2 class="fit-section">What the last 30 days say</h2>
+        <p class="fit-note">
+          Each line comes from a rule with a minimum amount of evidence behind it. A rule without
+          enough data says nothing.
+        </p>
+        <ul class="fit-highlights">
+          {s.highlights.map((h: any) => (
+            <li>
+              <span class="fit-tag">{h.tag}</span>
+              <span>{h.text}</span>
+            </li>
+          ))}
+        </ul>
+      </>
+    )}
+
+    <h2 class="fit-section">Training</h2>
+
+    <figure class="fit-card">
+      <figcaption>
+        <h3>Workout days per week</h3>
+        <ul class="fit-legend">
+          {SPLITS.map((k) => <li><i class={`sw s-${k}`} />{cap(k)}</li>)}
+          <li><i class="sw s-other" />Day logged without a split</li>
+        </ul>
+      </figcaption>
+      <div class="fit-scroll"><div class="fit-wide" set:html={weeklyChart()} /></div>
+      <details class="fit-table">
+        <summary>View as a table</summary>
+        <div class="fit-scroll">
+          <table>
+            <thead><tr><th>Week of</th><th>Days</th><th>Push</th><th>Pull</th><th>Legs</th><th>Volume (kg)</th></tr></thead>
+            <tbody>
+              {[...s.weeks].reverse().map((w: any) => (
+                <tr><td>{full(w.start)}</td><td>{w.days}</td><td>{w.push}</td><td>{w.pull}</td><td>{w.legs}</td><td>{w.volume ? n(w.volume) : ''}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </figure>
+
+    <figure class="fit-card">
+      <figcaption>
+        <h3>{yearGrid.total} workout days in {year}</h3>
+      </figcaption>
+      <div class="fit-scroll">
+        <div class="fit-year" style={`--cols:${yearGrid.weeks.length}`}>
+          <div class="fit-months">
+            {yearGrid.months.map((m: any) => <span style={`grid-column:${m.col + 1}`}>{m.label}</span>)}
+          </div>
+          <div class="fit-days" role="img" aria-label={`${yearGrid.total} workout days in ${year}, one square per day`}>
+            {yearGrid.weeks.flatMap((w: any) =>
+              w.map((c: any) =>
+                c ? <i class={c.on ? 'on' : ''} data-tip={`${full(c.date)}${c.on ? ': workout' : ''}`} /> : <i class="pad" />
+              )
+            )}
+          </div>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="fit-card">
+      <figcaption>
+        <h3>Strength on the most-trained lifts</h3>
+        <p class="fit-note">
+          Estimated one-rep max from the best set of each session (Epley). The change compares the
+          average of the first three sessions with the latest three.
+        </p>
+      </figcaption>
+      <div class="fit-lifts">
+        {featured.map((l: any) => (
+          <div class="fit-lift">
+            <p class="fit-lift-name"><i class={`sw s-${l.split}`} />{l.name}</p>
+            <div set:html={spark(l)} />
+            <p class="fit-lift-nums">
+              <strong>{signed(l.changePct, 0)}%</strong>
+              <span>{l.start} to {l.now} kg · {l.sessions} sessions</span>
+            </p>
+          </div>
+        ))}
+      </div>
+      <details class="fit-table">
+        <summary>All {s.lifts.length} tracked exercises</summary>
+        <div class="fit-scroll">
+          <table>
+            <thead><tr><th>Exercise</th><th>Split</th><th>Sessions</th><th>First three</th><th>Latest three</th><th>Change</th></tr></thead>
+            <tbody>
+              {s.lifts.map((l: any) => (
+                <tr><td>{l.name}</td><td>{cap(l.split)}</td><td>{l.sessions}</td><td>{l.start} {l.unit}</td><td>{l.now} {l.unit}</td><td>{signed(l.changePct, 0)}%</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </figure>
+
+    <h2 class="fit-section">Food and weight</h2>
+    <p class="fit-note">
+      Food was logged on {logged} of the last {WINDOW} days. A day without a log is drawn as a gap,
+      because it is unknown rather than zero.
+    </p>
+
+    <div class="fit-pair">
+      <figure class="fit-card">
+        <figcaption><h3>Calories per day</h3></figcaption>
+        <div set:html={dailyChart('kcal', s.goals.kcal, 'kcal', 'Calories')} />
+      </figure>
+      <figure class="fit-card">
+        <figcaption><h3>Protein per day</h3></figcaption>
+        <div set:html={dailyChart('protein', s.goals.protein, 'g', 'Protein')} />
+      </figure>
+    </div>
+
+    <details class="fit-table fit-table-loose">
+      <summary>Logged days as a table</summary>
+      <div class="fit-scroll">
+        <table>
+          <thead><tr><th>Day</th><th>Calories</th><th>Protein (g)</th><th>Cost (₹)</th><th>Trained</th></tr></thead>
+          <tbody>
+            {[...s.foodDays].reverse().map((f: any) => (
+              <tr><td>{full(f.date)}</td><td>{n(f.kcal)}</td><td>{f.protein}</td><td>{n(f.cost)}</td><td>{gymSet.has(f.date) ? 'Yes' : 'No'}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+
+    <div class="fit-pair">
+      {s.weight.points.length >= 2 && (
+        <figure class="fit-card">
+          <figcaption>
+            <h3>Weight change since the first weigh-in</h3>
+            <p class="fit-note">In kilograms, {s.weight.points.length} weigh-ins.</p>
+          </figcaption>
+          <div set:html={weightChart()} />
+        </figure>
+      )}
+      {protein.length > 0 && (
+        <figure class="fit-card">
+          <figcaption>
+            <h3>What 10 g of protein costs</h3>
+            <p class="fit-note">In rupees, by food, over the last 90 days. Cheapest first.</p>
+          </figcaption>
+          <ul class="fit-bars">
+            {protein.map((p: any) => (
+              <li data-tip={`${p.name}: ₹${p.costPer10g} per 10 g, ${p.proteinPer100kcal} g of protein per 100 kcal, eaten on ${p.days} days`}>
+                <span class="fit-bar-name">{p.name}</span>
+                <span class="fit-bar-track"><i style={`width:${Math.max(2, (p.costPer10g / priciest) * 100)}%`} /></span>
+                <span class="fit-bar-val">₹{p.costPer10g}</span>
+              </li>
+            ))}
+          </ul>
+        </figure>
+      )}
+    </div>
+
+    <h2 class="fit-section">How this page is made</h2>
+    <ol class="fit-how">
+      <li>
+        <strong>Log.</strong> Sets, meals and weigh-ins go into
+        <a href="https://github.com/LokeshNanda/rep-log">Rep Log</a>, a small offline-first app I
+        built, which syncs to a database in my own Cloudflare account.
+      </li>
+      <li>
+        <strong>Compute.</strong> Every night a scheduled job reads the database, reduces it to the
+        aggregates on this page and rebuilds the site. Workout times, notes and absolute body weight
+        never leave the database.
+      </li>
+      <li>
+        <strong>Narrate.</strong> Once a week a language model is given the computed numbers for the
+        week and writes the review. It does no arithmetic, and its draft is checked against the
+        numbers before it is published.
+      </li>
+    </ol>
+    <p class="fit-note">
+      The rest of the site works the same way: <a href="/colophon/">see how it is built</a>.
+    </p>
+
+    <div id="fit-tip" role="status" hidden></div>
+  </section>
+</Base>
+
+<script is:inline>
+  // One tooltip for every mark on the page that carries a data-tip.
+  (() => {
+    const tip = document.getElementById('fit-tip');
+    const show = (e) => {
+      const el = e.target.closest && e.target.closest('[data-tip]');
+      if (!el) return (tip.hidden = true);
+      tip.textContent = el.dataset.tip;
+      tip.hidden = false;
+      const r = el.getBoundingClientRect();
+      const w = tip.offsetWidth;
+      const x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+      const above = r.top - tip.offsetHeight - 8;
+      tip.style.left = x + scrollX + 'px';
+      tip.style.top = (above < 8 ? r.bottom + 8 : above) + scrollY + 'px';
+    };
+    document.addEventListener('pointerover', show);
+    document.addEventListener('pointerdown', show);
+    addEventListener('scroll', () => (tip.hidden = true), { passive: true });
+  })();
+</script>
+
+<style is:global>
+  /* Chart colours. Three categorical hues, checked for colour-blind
+     separation and contrast on each surface; dark values are separate steps
+     chosen for the dark surface, not an automatic flip. */
+  .fit {
+    --s-push: #5a50c7;
+    --s-pull: #d4703a;
+    --s-legs: #009c8a;
+    --s-other: #b9b7cf;
+    --grid: #eceaf5;
+    padding-top: 3.5rem;
+    max-width: 60rem;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) .fit {
+      --s-push: #8f84ee;
+      --s-pull: #dd8048;
+      --s-legs: #22a896;
+      --s-other: #4a4873;
+      --grid: #26244a;
+    }
+  }
+  :root[data-theme='dark'] .fit {
+    --s-push: #8f84ee;
+    --s-pull: #dd8048;
+    --s-legs: #22a896;
+    --s-other: #4a4873;
+    --grid: #26244a;
+  }
+
+  .fit .display { margin-top: 0.6rem; font-size: clamp(2rem, 4.5vw, 3rem); }
+  .fit .lede { margin-top: 1rem; max-width: 44rem; }
+  .fit-meta { margin: 0.8rem 0 0; font-size: 0.85rem; color: var(--dim); }
+  .fit-section { font-family: var(--font-display); font-size: 1.35rem; margin: 3rem 0 0.4rem; }
+  .fit-note { margin: 0.2rem 0 0; font-size: 0.88rem; color: var(--dim); max-width: 46rem; }
+
+  .fit-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.8rem;
+    margin: 2rem 0 0;
+  }
+  .fit-tile {
+    display: flex;
+    flex-direction: column-reverse;
+    padding: 1rem 1.1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .fit-tile dd { margin: 0; font-size: 2rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .fit-tile dt { margin-top: 0.3rem; font-size: 0.82rem; color: var(--dim); }
+
+  .fit-card {
+    margin: 1rem 0 0;
+    padding: 1.2rem 1.3rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    min-width: 0;
+  }
+  .fit-card h3 { margin: 0; font-size: 1rem; font-weight: 650; }
+  .fit-card figcaption { margin-bottom: 0.9rem; }
+
+  .fit-review { margin-top: 1.6rem; border-left: 3px solid var(--primary); }
+  .fit-review h2 { margin: 0.2rem 0 0.7rem; font-size: 1.45rem; line-height: 1.25; }
+  .fit-review p, .fit-past p { margin: 0 0 0.8rem; font-family: var(--font-prose); font-size: 1.08rem; line-height: 1.6; max-width: 46rem; }
+  .fit-kicker.fit-kicker { margin: 0; font-family: var(--font-display); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); }
+  .fit-prov.fit-prov { margin: 1rem 0 0; padding-top: 0.8rem; border-top: 1px solid var(--line); font-family: var(--font-display); font-size: 0.8rem; line-height: 1.5; color: var(--dim); }
+  .fit-more { margin-top: 0.9rem; font-size: 0.92rem; }
+  .fit-more summary, .fit-table summary { cursor: pointer; color: var(--primary); font-weight: 550; font-size: 0.86rem; }
+  .fit-past { margin-top: 1.2rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
+  .fit-past h3 { margin: 0.2rem 0 0.5rem; font-size: 1.1rem; }
+
+  .fit-highlights { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: 0.55rem; }
+  .fit-highlights li { display: grid; grid-template-columns: 6.6rem 1fr; gap: 0.8rem; align-items: baseline; }
+  .fit-tag { font-size: 0.74rem; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--primary); }
+  @media (max-width: 520px) {
+    .fit-highlights li { grid-template-columns: 1fr; gap: 0; }
+  }
+
+  .fit-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.3rem 1.1rem; margin: 0.5rem 0 0; padding: 0; font-size: 0.82rem; color: var(--dim); }
+  .fit .sw { display: inline-block; width: 0.65rem; height: 0.65rem; border-radius: 2px; margin-right: 0.4rem; }
+  .fit i.s-push { background: var(--s-push); }
+  .fit i.s-pull { background: var(--s-pull); }
+  .fit i.s-legs { background: var(--s-legs); }
+  .fit i.s-other { background: var(--s-other); }
+
+  .fit-scroll { overflow-x: auto; }
+  .fit-wide { min-width: 620px; }
+  .fit svg { display: block; width: 100%; height: auto; font-family: var(--font-display); }
+  .fit svg .grid { stroke: var(--grid); stroke-width: 1; }
+  .fit svg .base { stroke: var(--dim); stroke-width: 1; }
+  .fit svg .tick { fill: var(--dim); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+  .fit svg .hit { fill: transparent; stroke: none; }
+  .fit svg path.s-push, .fit svg circle.s-push { fill: var(--s-push); }
+  .fit svg path.s-pull, .fit svg circle.s-pull { fill: var(--s-pull); }
+  .fit svg path.s-legs, .fit svg circle.s-legs { fill: var(--s-legs); }
+  .fit svg path.s-other { fill: var(--s-other); }
+  .fit svg .s-one { fill: var(--s-push); }
+  .fit svg .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .fit svg .l-push, .fit svg .l-one { stroke: var(--s-push); }
+  .fit svg .l-pull { stroke: var(--s-pull); }
+  .fit svg .l-legs { stroke: var(--s-legs); }
+  .fit svg .dot { stroke: var(--surface); stroke-width: 2; }
+  .fit svg .ref { stroke: var(--dim); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .fit svg .ref-label, .fit svg .end-label { fill: var(--ink); font-size: 11px; font-weight: 600; }
+  /* A surface-coloured halo keeps the goal label readable where it crosses a column. */
+  .fit svg .ref-label { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+  .fit [data-tip]:hover > path, .fit li[data-tip]:hover i { opacity: 0.8; }
+
+  .fit-year { --cell: 0.6rem; --gap: 0.2rem; display: grid; gap: 0.35rem; width: max-content; }
+  .fit-months { display: grid; grid-template-columns: repeat(var(--cols), var(--cell)); gap: var(--gap); font-size: 0.7rem; color: var(--dim); }
+  .fit-months span { grid-row: 1; white-space: nowrap; }
+  .fit-days { display: grid; grid-template-rows: repeat(7, var(--cell)); grid-auto-flow: column; grid-auto-columns: var(--cell); gap: var(--gap); }
+  .fit-days i { width: var(--cell); height: var(--cell); border-radius: 2px; background: var(--grid); }
+  .fit-days i.on { background: var(--s-push); }
+  .fit-days i.pad { background: transparent; }
+
+  .fit-lifts { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1.4rem 1.6rem; }
+  .fit-lift-name { margin: 0 0 0.3rem; font-size: 0.9rem; font-weight: 600; }
+  .fit-lift-nums { margin: 0.3rem 0 0; display: flex; align-items: baseline; gap: 0.6rem; font-size: 0.8rem; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .fit-lift-nums strong { font-size: 1.15rem; color: var(--ink); }
+
+  .fit-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 0 1rem; align-items: start; }
+
+  .fit-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; font-size: 0.84rem; }
+  .fit-bars li { display: grid; grid-template-columns: minmax(0, 11rem) 1fr 3.2rem; gap: 0.6rem; align-items: center; }
+  .fit-bar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fit-bar-track i { display: block; height: 0.7rem; border-radius: 0 4px 4px 0; background: var(--s-push); }
+  .fit-bar-val { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+
+  .fit-table { margin-top: 0.9rem; }
+  .fit-table-loose { margin: 0.7rem 0 0.4rem; }
+  .fit-table table { margin-top: 0.7rem; border-collapse: collapse; font-size: 0.82rem; font-variant-numeric: tabular-nums; min-width: 100%; }
+  .fit-table th, .fit-table td { padding: 0.3rem 0.9rem 0.3rem 0; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .fit-table th { color: var(--dim); font-weight: 600; }
+
+  .fit-how { margin: 0.8rem 0 0.8rem; padding-left: 1.2rem; display: grid; gap: 0.5rem; max-width: 46rem; }
+
+  #fit-tip {
+    position: absolute;
+    z-index: 20;
+    max-width: 17rem;
+    padding: 0.35rem 0.6rem;
+    border-radius: 6px;
+    background: var(--ink);
+    color: var(--paper);
+    font-size: 0.78rem;
+    line-height: 1.35;
+    pointer-events: none;
+  }
+</style>

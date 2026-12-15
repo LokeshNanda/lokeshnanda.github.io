@@ -1,0 +1,92 @@
+name: Sync fitness data
+
+# Nightly refresh of the /fitness page from the rep-log D1 database, plus the
+# weekly review once a Monday-to-Sunday week has closed.
+#
+# Two stages with different trust levels, on purpose:
+#   1. scripts/fitness-sync.mjs reads D1 and writes data/fitness.json. Only
+#      aggregates are written; see src/lib/fitness-stats.js for what is left
+#      behind (session times, notes, absolute body weight).
+#   2. scripts/fitness-review.mjs hands the week's computed facts to Claude
+#      and appends the vetted result to data/fitness-reviews.json. It never
+#      sees the database, only the public snapshot from stage 1.
+on:
+  schedule:
+    # 20:30 UTC = 02:00 IST. The snapshot stops at the previous IST day, so
+    # running after midnight means that day is finished being logged.
+    - cron: '30 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: fitness-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # No npm install: both scripts use only Node built-ins.
+      - name: Rebuild the snapshot from D1
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # A token that can read D1. Kept separate from CLOUDFLARE_API_TOKEN
+          # (which deploys the chat Worker) so neither needs the other's scope.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_TOKEN }}
+        run: node scripts/fitness-sync.mjs
+
+      # Cheap pre-check so six nights out of seven never install or run Claude.
+      - name: Is a weekly review due?
+        id: review
+        run: |
+          status=$(node scripts/fitness-review.mjs --check)
+          echo "$status"
+          echo "$status" >> "$GITHUB_STEP_SUMMARY"
+          case "$status" in
+            needed*) echo "due=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "due=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Install Claude Code
+        if: steps.review.outputs.due == 'true'
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # A failed or rejected review must not block the data refresh, so this
+      # step is allowed to fail. The script itself exits 0 when every draft is
+      # rejected and simply writes nothing; the next night tries again.
+      - name: Write the weekly review
+        if: steps.review.outputs.due == 'true'
+        continue-on-error: true
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: node scripts/fitness-review.mjs
+
+      - name: Commit if changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet -- data/fitness.json data/fitness-reviews.json; then
+            echo "Nothing new logged, nothing to commit." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "fitness-bot"
+          git config user.email "actions@github.com"
+          git add data/fitness.json data/fitness-reviews.json
+          git commit -m "chore: sync fitness data"
+          # Another scheduled job may have pushed while this one ran.
+          git pull --rebase origin main
+          git push
+          # Pushes made with GITHUB_TOKEN don't trigger other workflows, so
+          # dispatch the site deploy explicitly (see catalog-sync.yml).
+          gh workflow run deploy.yml
