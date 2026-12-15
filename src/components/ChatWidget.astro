@@ -330,7 +330,10 @@ const SITEKEY = import.meta.env.DEV
   } catch {
     /* storage blocked: treat as not dismissed */
   }
-  if (!dismissed && window.matchMedia('(min-width: 48rem)').matches) openChat({ focus: false });
+  // A page whose own content needs the space (the charts on /fitness) can opt
+  // out with a data-chat-quiet attribute; the bubble is still there to open.
+  const quiet = document.querySelector('[data-chat-quiet]') !== null;
+  if (!dismissed && !quiet && window.matchMedia('(min-width: 48rem)').matches) openChat({ focus: false });
 </script>
 
 <style is:global>

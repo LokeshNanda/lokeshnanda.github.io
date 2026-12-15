@@ -35,9 +35,9 @@ const fullWeeks = s.weeks.slice(-9, -1);
 const perWeek = (fullWeeks.reduce((a: number, w: any) => a + w.days, 0) / fullWeeks.length).toFixed(1);
 const totalSets = s.sessions.reduce((a: number, x: any) => a + x.sets, 0);
 const tiles = [
-  // The year total is the heading of the grid right below, so this tile
-  // shows the recent pace instead of repeating it.
-  { value: String(s.last30.gymDays), label: 'days trained, last 30 days' },
+  // All-time total, so it keeps growing across years while the grid below
+  // resets to the current year each January.
+  { value: n(s.gymDates.length), label: `days trained since ${MON[Number(s.gymDates[0].slice(5, 7)) - 1]} ${s.gymDates[0].slice(0, 4)}` },
   { value: perWeek, label: 'days a week, last 8 full weeks' },
   { value: n(totalSets), label: `sets logged across ${s.sessions.length} sessions` },
   { value: String(s.lifts.length), label: 'exercises tracked for progress' },
@@ -50,9 +50,8 @@ function seg(x: number, y: number, w: number, h: number, round: boolean) {
   return `M${x} ${y + h}V${y + r}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}V${y + h}z`;
 }
 
-function weeklyChart() {
-  const W = 720, H = 220, L = 26, R = 6, T = 10, B = 26;
-  const weeks = s.weeks as any[];
+function weeklyChart(weeks: any[], W = 720) {
+  const H = 220, L = 26, R = 6, T = 10, B = 26;
   const top = Math.max(5, ...weeks.map((w) => w.days));
   const band = (W - L - R) / weeks.length;
   const bw = Math.min(14, band - 6);
@@ -104,6 +103,12 @@ function spark(l: any) {
 }
 
 // ---- Daily nutrition columns ---------------------------------------------
+// Phones get their own drawing of each chart at about the width of the card,
+// so axis text renders near its nominal size instead of shrinking with a wide
+// viewBox. CSS shows one variant or the other.
+const NARROW = 310;
+const NARROW_WEEKS = 14;
+const KEYS = 'Use the left and right arrow keys to read each value.';
 const WINDOW = 30;
 const winStart = addDays(s.asOf, -(WINDOW - 1));
 const winDays = Array.from({ length: WINDOW }, (_, i) => addDays(winStart, i));
@@ -116,8 +121,8 @@ function niceTop(v: number) {
   return step * 4;
 }
 
-function dailyChart(key: 'kcal' | 'protein', goal: number, unit: string, label: string) {
-  const W = 430, H = 210, L = 38, R = 8, T = 16, B = 26;
+function dailyChart(key: 'kcal' | 'protein', goal: number, unit: string, label: string, W = 430) {
+  const H = 210, L = 38, R = 8, T = 16, B = 26;
   const vals = winDays.map((d) => foodOn.get(d)?.[key] ?? null);
   const top = niceTop(Math.max(goal, ...vals.map((v) => v ?? 0)));
   const y = (v: number) => H - B - (v / top) * (H - T - B);
@@ -143,8 +148,8 @@ function dailyChart(key: 'kcal' | 'protein', goal: number, unit: string, label: 
 }
 
 // ---- Weight change line ---------------------------------------------------
-function weightChart() {
-  const W = 430, H = 210, L = 38, R = 50, T = 16, B = 26;
+function weightChart(W = 430) {
+  const H = 210, L = 38, R = 50, T = 16, B = 26;
   const pts = s.weight.points as Pt[];
   const t0 = Date.parse(pts[0][0]);
   const t1 = Date.parse(pts[pts.length - 1][0]);
@@ -171,6 +176,9 @@ function weightChart() {
 const protein = (s.proteinValue as any[]).slice(0, 10);
 const priciest = Math.max(...protein.map((p) => p.costPer10g), 1);
 
+// Findings shown before the "show all" toggle, so the charts are not pushed
+// far down the page.
+const TOP = 5;
 const gymSet = new Set<string>(s.gymDates);
 const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7;
 ---
@@ -179,7 +187,7 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
   title="Fitness: Lokesh Nanda"
   description="A running record of Lokesh Nanda's training, food and weight, refreshed daily from his own workout logger, with a weekly review written from the computed numbers."
 >
-  <section class="wrap fit">
+  <section class="wrap fit" data-chat-quiet>
     <p class="eyebrow">Fitness</p>
     <h1 class="display">Training, food and weight</h1>
     <p class="lede">
@@ -256,13 +264,26 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
           enough data says nothing.
         </p>
         <ul class="fit-highlights">
-          {s.highlights.map((h: any) => (
+          {s.highlights.slice(0, TOP).map((h: any) => (
             <li>
               <span class="fit-tag">{h.tag}</span>
               <span>{h.text}</span>
             </li>
           ))}
         </ul>
+        {s.highlights.length > TOP && (
+          <details class="fit-more">
+            <summary>Show all {s.highlights.length} findings</summary>
+            <ul class="fit-highlights">
+              {s.highlights.slice(TOP).map((h: any) => (
+                <li>
+                  <span class="fit-tag">{h.tag}</span>
+                  <span>{h.text}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </>
     )}
 
@@ -276,7 +297,9 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
           <li><i class="sw s-other" />Day logged without a split</li>
         </ul>
       </figcaption>
-      <div class="fit-scroll"><div class="fit-wide" set:html={weeklyChart()} /></div>
+      <div class="fit-chart fit-full" tabindex="0" role="group" aria-label={`Workout days per week. ${KEYS}`} set:html={weeklyChart(s.weeks)} />
+      <div class="fit-chart fit-narrow" tabindex="0" role="group" aria-label={`Workout days per week, last ${NARROW_WEEKS} weeks. ${KEYS}`} set:html={weeklyChart(s.weeks.slice(-NARROW_WEEKS), NARROW)} />
+      <p class="fit-note fit-narrow">The last {NARROW_WEEKS} weeks. The table below has all {s.weeks.length}.</p>
       <details class="fit-table">
         <summary>View as a table</summary>
         <div class="fit-scroll">
@@ -304,7 +327,7 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
         {featured.map((l: any) => (
           <div class="fit-lift">
             <p class="fit-lift-name"><i class={`sw s-${l.split}`} />{l.name}</p>
-            <div set:html={spark(l)} />
+            <div class="fit-chart" tabindex="0" role="group" aria-label={`${l.name}, session by session. ${KEYS}`} set:html={spark(l)} />
             <p class="fit-lift-nums">
               <strong>{signed(l.changePct, 0)}%</strong>
               <span>{l.start} to {l.now} kg · {l.sessions} sessions</span>
@@ -336,11 +359,13 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
     <div class="fit-pair">
       <figure class="fit-card">
         <figcaption><h3>Calories per day</h3></figcaption>
-        <div set:html={dailyChart('kcal', s.goals.kcal, 'kcal', 'Calories')} />
+        <div class="fit-chart fit-full" tabindex="0" role="group" aria-label={`Calories per day. ${KEYS}`} set:html={dailyChart('kcal', s.goals.kcal, 'kcal', 'Calories')} />
+        <div class="fit-chart fit-narrow" tabindex="0" role="group" aria-label={`Calories per day. ${KEYS}`} set:html={dailyChart('kcal', s.goals.kcal, 'kcal', 'Calories', NARROW)} />
       </figure>
       <figure class="fit-card">
         <figcaption><h3>Protein per day</h3></figcaption>
-        <div set:html={dailyChart('protein', s.goals.protein, 'g', 'Protein')} />
+        <div class="fit-chart fit-full" tabindex="0" role="group" aria-label={`Protein per day. ${KEYS}`} set:html={dailyChart('protein', s.goals.protein, 'g', 'Protein')} />
+        <div class="fit-chart fit-narrow" tabindex="0" role="group" aria-label={`Protein per day. ${KEYS}`} set:html={dailyChart('protein', s.goals.protein, 'g', 'Protein', NARROW)} />
       </figure>
     </div>
 
@@ -365,7 +390,21 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
             <h3>Weight change since the first weigh-in</h3>
             <p class="fit-note">In kilograms, {s.weight.points.length} weigh-ins.</p>
           </figcaption>
-          <div set:html={weightChart()} />
+          <div class="fit-chart fit-full" tabindex="0" role="group" aria-label={`Weight change. ${KEYS}`} set:html={weightChart()} />
+          <div class="fit-chart fit-narrow" tabindex="0" role="group" aria-label={`Weight change. ${KEYS}`} set:html={weightChart(NARROW)} />
+          <details class="fit-table">
+            <summary>View as a table</summary>
+            <div class="fit-scroll">
+              <table>
+                <thead><tr><th>Day</th><th>Change from first weigh-in (kg)</th></tr></thead>
+                <tbody>
+                  {[...s.weight.points].reverse().map((w: Pt) => (
+                    <tr><td>{full(w[0])}</td><td>{w[1] === 0 ? '0' : signed(w[1])}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
         </figure>
       )}
       {protein.length > 0 && (
@@ -414,12 +453,19 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
 </Base>
 
 <script is:inline>
-  // One tooltip for every mark on the page that carries a data-tip.
+  // One tooltip for every mark on the page that carries a data-tip. A pointer
+  // shows it on hover or tap. From the keyboard, each chart is one tab stop
+  // and the arrow keys walk its marks, so the values are reachable without
+  // adding hundreds of tab stops.
   (() => {
     const tip = document.getElementById('fit-tip');
-    const show = (e) => {
-      const el = e.target.closest && e.target.closest('[data-tip]');
-      if (!el) return (tip.hidden = true);
+    let marked = null;
+    const hide = () => {
+      tip.hidden = true;
+      if (marked) marked.classList.remove('kb');
+      marked = null;
+    };
+    const show = (el) => {
       tip.textContent = el.dataset.tip;
       tip.hidden = false;
       const r = el.getBoundingClientRect();
@@ -429,9 +475,36 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
       tip.style.left = x + scrollX + 'px';
       tip.style.top = (above < 8 ? r.bottom + 8 : above) + scrollY + 'px';
     };
-    document.addEventListener('pointerover', show);
-    document.addEventListener('pointerdown', show);
-    addEventListener('scroll', () => (tip.hidden = true), { passive: true });
+    const point = (e) => {
+      const el = e.target.closest && e.target.closest('[data-tip]');
+      hide();
+      if (el) show(el);
+    };
+    document.addEventListener('pointerover', point);
+    document.addEventListener('pointerdown', point);
+    addEventListener('scroll', hide, { passive: true });
+
+    document.addEventListener('keydown', (e) => {
+      const chart = e.target;
+      if (!chart.classList || !chart.classList.contains('fit-chart')) return;
+      const marks = [...chart.querySelectorAll('[data-tip]')];
+      if (!marks.length) return;
+      let i = marks.indexOf(marked);
+      if (e.key === 'ArrowRight') i = i < 0 ? 0 : Math.min(i + 1, marks.length - 1);
+      else if (e.key === 'ArrowLeft') i = i < 0 ? marks.length - 1 : Math.max(i - 1, 0);
+      else if (e.key === 'Home') i = 0;
+      else if (e.key === 'End') i = marks.length - 1;
+      else if (e.key === 'Escape') return hide();
+      else return;
+      e.preventDefault();
+      hide();
+      marked = marks[i];
+      marked.classList.add('kb');
+      show(marked);
+    });
+    document.addEventListener('focusout', (e) => {
+      if (e.target.classList && e.target.classList.contains('fit-chart')) hide();
+    });
   })();
 </script>
 
@@ -505,7 +578,7 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
   .fit-review p, .fit-past p { margin: 0 0 0.8rem; font-family: var(--font-prose); font-size: 1.08rem; line-height: 1.6; max-width: 46rem; }
   .fit-kicker.fit-kicker { margin: 0; font-family: var(--font-display); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); }
   .fit-prov.fit-prov { margin: 1rem 0 0; padding-top: 0.8rem; border-top: 1px solid var(--line); font-family: var(--font-display); font-size: 0.8rem; line-height: 1.5; color: var(--dim); }
-  .fit-more { margin-top: 0.9rem; font-size: 0.92rem; }
+  .fit-more { margin-top: 0.9rem; }
   .fit-more summary, .fit-table summary { cursor: pointer; color: var(--primary); font-weight: 550; font-size: 0.86rem; }
   .fit-past { margin-top: 1.2rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
   .fit-past h3 { margin: 0.2rem 0 0.5rem; font-size: 1.1rem; }
@@ -525,7 +598,18 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
   .fit i.s-other { background: var(--s-other); }
 
   .fit-scroll { overflow-x: auto; }
-  .fit-wide { min-width: 620px; }
+  /* Each chart is drawn twice, wide and narrow; only one is ever displayed. */
+  .fit-narrow { display: none; }
+  @media (max-width: 520px) {
+    .fit-full { display: none; }
+    .fit-narrow { display: block; }
+    .fit .fit-narrow svg .tick { font-size: 12px; }
+    .fit .fit-narrow svg .ref-label, .fit .fit-narrow svg .end-label { font-size: 12px; }
+  }
+  .fit-chart { border-radius: 6px; }
+  /* The mark the arrow keys are on. */
+  .fit [data-tip].kb > .hit { fill: color-mix(in srgb, var(--ink) 9%, transparent); }
+  .fit circle.hit.kb { stroke: var(--ink); stroke-width: 2; }
   .fit svg { display: block; width: 100%; height: auto; font-family: var(--font-display); }
   .fit svg .grid { stroke: var(--grid); stroke-width: 1; }
   .fit svg .base { stroke: var(--dim); stroke-width: 1; }
