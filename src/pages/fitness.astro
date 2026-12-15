@@ -35,7 +35,9 @@ const fullWeeks = s.weeks.slice(-9, -1);
 const perWeek = (fullWeeks.reduce((a: number, w: any) => a + w.days, 0) / fullWeeks.length).toFixed(1);
 const totalSets = s.sessions.reduce((a: number, x: any) => a + x.sets, 0);
 const tiles = [
-  { value: String(yearGrid.total), label: `workout days in ${year}` },
+  // The year total is the heading of the grid right below, so this tile
+  // shows the recent pace instead of repeating it.
+  { value: String(s.last30.gymDays), label: 'days trained, last 30 days' },
   { value: perWeek, label: 'days a week, last 8 full weeks' },
   { value: n(totalSets), label: `sets logged across ${s.sessions.length} sessions` },
   { value: String(s.lifts.length), label: 'exercises tracked for progress' },
@@ -181,7 +183,7 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
     <p class="eyebrow">Fitness</p>
     <h1 class="display">Training, food and weight</h1>
     <p class="lede">
-      A running record from the logger I use at the gym and in the kitchen. The numbers refresh
+      A running record from the <a href="https://lokeshnanda.com/rep-log/">logger</a> I use at the gym and in the kitchen. The numbers refresh
       every night, and each Monday a review of the week is added.
     </p>
     <p class="fit-meta">
@@ -197,6 +199,26 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
         </div>
       ))}
     </dl>
+
+    <figure class="fit-card">
+      <figcaption>
+        <h3>{yearGrid.total} workout days in {year}</h3>
+      </figcaption>
+      <div class="fit-scroll">
+        <div class="fit-year" style={`--cols:${yearGrid.weeks.length}`}>
+          <div class="fit-months">
+            {yearGrid.months.map((m: any) => <span style={`grid-column:${m.col + 1}`}>{m.label}</span>)}
+          </div>
+          <div class="fit-days" role="img" aria-label={`${yearGrid.total} workout days in ${year}, one square per day`}>
+            {yearGrid.weeks.flatMap((w: any) =>
+              w.map((c: any) =>
+                c ? <i class={c.on ? 'on' : ''} data-tip={`${full(c.date)}${c.on ? ': workout' : ''}`} /> : <i class="pad" />
+              )
+            )}
+          </div>
+        </div>
+      </div>
+    </figure>
 
     {latest && (
       <article class="fit-card fit-review">
@@ -268,26 +290,6 @@ const stale = Math.round((Date.now() - Date.parse(s.lastLogged)) / 86400000) > 7
           </table>
         </div>
       </details>
-    </figure>
-
-    <figure class="fit-card">
-      <figcaption>
-        <h3>{yearGrid.total} workout days in {year}</h3>
-      </figcaption>
-      <div class="fit-scroll">
-        <div class="fit-year" style={`--cols:${yearGrid.weeks.length}`}>
-          <div class="fit-months">
-            {yearGrid.months.map((m: any) => <span style={`grid-column:${m.col + 1}`}>{m.label}</span>)}
-          </div>
-          <div class="fit-days" role="img" aria-label={`${yearGrid.total} workout days in ${year}, one square per day`}>
-            {yearGrid.weeks.flatMap((w: any) =>
-              w.map((c: any) =>
-                c ? <i class={c.on ? 'on' : ''} data-tip={`${full(c.date)}${c.on ? ': workout' : ''}`} /> : <i class="pad" />
-              )
-            )}
-          </div>
-        </div>
-      </div>
     </figure>
 
     <figure class="fit-card">
