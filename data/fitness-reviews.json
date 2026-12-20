@@ -18,6 +18,25 @@
         "foodDays": 7,
         "weighIns": 3
       }
+    },
+    {
+      "week": {
+        "start": "2026-12-14",
+        "end": "2026-12-20"
+      },
+      "written": "2026-12-20",
+      "headline": "Five sessions, three personal bests, eating over goal",
+      "paragraphs": [
+        "You trained 5 days against a prior four-week average of 2.5 per week, and total volume reached 35645 kg against 19406 kg. Overhead Tricep Extension, Face Pull and Machine Biceps Curl all set personal bests. Most other lifts held flat, and 14 are flagged as stalled, including Leg Press, Calf Raise and Lateral Raise, which sit below their earlier bests.",
+        "Food was logged all 7 days. Average intake was 2315 kcal against a goal of 2200, with 4 days over. Protein averaged 121 g against a goal of 120 g. Weight moved 0.4 kg during the week across 4 weigh-ins, while the 30-day trend is 0.01 kg per week, so this looks like noise so far."
+      ],
+      "watch": "Watch whether the jump to 5 sessions holds, since Barbell Row, Seated Cable Row and Leg Press are still under their earlier bests.",
+      "basis": {
+        "sessions": 5,
+        "lifts": 21,
+        "foodDays": 7,
+        "weighIns": 4
+      }
     }
   ]
 }
