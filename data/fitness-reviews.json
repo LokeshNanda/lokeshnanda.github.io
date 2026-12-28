@@ -37,6 +37,25 @@
         "foodDays": 7,
         "weighIns": 4
       }
+    },
+    {
+      "week": {
+        "start": "2026-12-21",
+        "end": "2026-12-27"
+      },
+      "written": "2026-12-28",
+      "headline": "A bigger training week with new bests",
+      "paragraphs": [
+        "You trained 4 days against a recent average of 2.8, and total volume reached 31559 kg against 19805 kg. Estimated one-rep maxes hit new bests on Seated Cable Row (77 kg), Hammer Curl (23.3 kg) and Overhead Tricep Extension (50 kg). Several other lifts remain stalled, and Leg Press slipped from 93.3 to 86.7 kg.",
+        "Food was logged all 7 days. Calories averaged 2394, which is 194 over goal, while protein averaged 112 g, short of the 120 g goal though up 11 g on the prior four weeks. Weight changed by -0.1 kg during the week, while the thirty-day trend is still 0.18 kg per week upward, so one flat week does not settle the direction."
+      ],
+      "watch": "Watch whether protein closes the gap to 120 g, since it was the food goal you fell short of while calories ran over.",
+      "basis": {
+        "sessions": 4,
+        "lifts": 20,
+        "foodDays": 7,
+        "weighIns": 3
+      }
     }
   ]
 }
